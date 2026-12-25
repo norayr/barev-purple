@@ -39,6 +39,7 @@
 
 #include "barev.h"
 #include "address.h"
+#include "contact-qr.h"
 #include "image-ui.h"
 #include "jabber.h"
 #include "jingle/jingle.h"
@@ -49,6 +50,7 @@
 #include "bonjour_ft.h"
 
 #include <request.h> //for purple_request_fields
+#include <imgstore.h>
 #include "peer-pins.h"
 #include "dbus-api.h"
 #include <blist.h> // for barev
@@ -796,11 +798,19 @@ barev_address_info(PurpleNotifyUserInfo *info, const char *who, BonjourBuddy *bu
 }
 
 static void
+barev_address_closed(gpointer data)
+{
+    int id = GPOINTER_TO_INT(data);
+    if (id > 0) purple_imgstore_unref_by_id(id);
+}
+
+static void
 barev_my_address(PurplePluginAction *action)
 {
     PurpleConnection *gc = action->context;
     BonjourData *bd = purple_connection_get_protocol_data(gc);
     PurpleNotifyUserInfo *info;
+    int qr_id = 0;
     char *encoded = bd ? barev_address_identity(bd->jid, TRUE) : NULL;
     if (!encoded) {
         purple_notify_error(gc, _("My Barev address"), _("No Yggdrasil address selected"),
@@ -815,8 +825,28 @@ barev_my_address(PurplePluginAction *action)
         char identifier[65], fingerprint[72];
         if (barev_identity_identifier(&bd->identity, identifier) &&
             barev_identity_fingerprint(&bd->identity, fingerprint)) {
+            int port = bd->jabber_data ? bd->jabber_data->port : 0;
+            char *payload = barev_contact_payload(bd->jid, port > 0 ? (unsigned)port : 0, identifier);
             purple_notify_user_info_add_pair_plaintext(info, _("Ed25519 public key"), identifier);
             purple_notify_user_info_add_pair_plaintext(info, _("Identity fingerprint"), fingerprint);
+            if (payload) {
+                gsize size = 0;
+                guchar *png = barev_contact_qr_png(payload, &size);
+                purple_notify_user_info_add_pair_plaintext(info, _("Contact URI"), payload);
+                if (png) {
+                    qr_id = purple_imgstore_add_with_id(png, size, "barev-contact.png");
+                    if (qr_id <= 0) g_free(png);
+                }
+                g_free(payload);
+            }
+            if (qr_id > 0) {
+                char *markup = g_strdup_printf("<img id=\"%d\" alt=\"Barev contact QR code\"/>", qr_id);
+                purple_notify_user_info_add_pair(info, _("Contact QR code"), markup);
+                g_free(markup);
+            } else {
+                purple_notify_user_info_add_pair_plaintext(info, _("Contact QR code"),
+                    _("QR code unavailable. Share the address, listening port and public key separately."));
+            }
             purple_notify_user_info_add_pair_plaintext(info, _("Chat authentication"),
                 _("New connections to pinned contacts require mutual TLS 1.3 and SASL EXTERNAL."));
         } else {
@@ -824,7 +854,7 @@ barev_my_address(PurplePluginAction *action)
                 _("Protected identity storage is unavailable on this platform."));
         }
     }
-    purple_notify_userinfo(gc, bd->jid, info, NULL, NULL);
+    purple_notify_userinfo(gc, bd->jid, info, barev_address_closed, GINT_TO_POINTER(qr_id));
     purple_notify_user_info_destroy(info);
 }
 

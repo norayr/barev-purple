@@ -7,6 +7,7 @@
 #include <libpurple/core.h>
 #include <libpurple/eventloop.h>
 #include <libpurple/notify.h>
+#include <libpurple/imgstore.h>
 #include <libpurple/plugin.h>
 #include <libpurple/request.h>
 #include <libpurple/util.h>
@@ -21,6 +22,10 @@ static char *shown_ipv6, *shown_address, *shown_public_key, *shown_fingerprint, 
 static unsigned errors;
 static char *last_error;
 static char *shown_peer_key, *shown_pin_status, *pin_description;
+static char *shown_contact_uri;
+static int shown_qr_id, info_handle;
+static gboolean keep_info;
+static unsigned info_closes;
 static PurpleRequestInputCb pin_input;
 static PurpleRequestActionCb pin_choices[2];
 static gpointer pin_input_data, pin_action_data;
@@ -56,6 +61,7 @@ static void *show_info(PurpleConnection *gc, const char *who, PurpleNotifyUserIn
     g_free(shown_ipv6); g_free(shown_address);
     g_free(shown_public_key); g_free(shown_fingerprint); g_free(shown_authentication);
     g_free(shown_peer_key); g_free(shown_pin_status); shown_peer_key = shown_pin_status = NULL;
+    g_free(shown_contact_uri); shown_contact_uri = NULL; shown_qr_id = 0;
     shown_ipv6 = shown_address = NULL;
     shown_public_key = shown_fingerprint = shown_authentication = NULL;
     for (item = purple_notify_user_info_get_entries(info); item; item = item->next) {
@@ -68,9 +74,23 @@ static void *show_info(PurpleConnection *gc, const char *who, PurpleNotifyUserIn
         if (!g_strcmp0(label, "Chat authentication")) shown_authentication = g_strdup(value);
         if (!g_strcmp0(label, "Pinned Ed25519 public key")) shown_peer_key = g_strdup(value);
         if (!g_strcmp0(label, "Peer key pin")) shown_pin_status = g_strdup(value);
+        if (!g_strcmp0(label, "Contact URI")) shown_contact_uri = purple_unescape_html(value);
+        if (!g_strcmp0(label, "Contact QR code") && g_str_has_prefix(value, "<img id=\"")) {
+            PurpleStoredImage *image;
+            shown_qr_id = g_ascii_strtoll(value+9, NULL, 10);
+            image = purple_imgstore_find_by_id(shown_qr_id);
+            CHECK(image && purple_imgstore_get_size(image) > 8 &&
+                !memcmp(purple_imgstore_get_data(image), "\x89PNG\r\n\x1a\n", 8));
+        }
     }
     ++popups;
-    return NULL;
+    return keep_info ? &info_handle : NULL;
+}
+
+static void close_info(PurpleNotifyType type, void *handle)
+{
+    CHECK(type == PURPLE_NOTIFY_USERINFO && handle == &info_handle);
+    ++info_closes;
 }
 
 static void *request_pin_input(const char *title, const char *primary, const char *secondary,
@@ -114,7 +134,7 @@ int main(int argc, char **argv)
 {
     PurpleEventLoopUiOps events = {.timeout_add = g_timeout_add, .timeout_remove = g_source_remove,
                                    .timeout_add_seconds = g_timeout_add_seconds};
-    PurpleNotifyUiOps notify = {.notify_message = show_message, .notify_userinfo = show_info};
+    PurpleNotifyUiOps notify = {.notify_message = show_message, .notify_userinfo = show_info, .close_notify = close_info};
     PurpleRequestUiOps requests = {.request_input = request_pin_input, .request_action = request_pin_action, .close_request = close_pin_request};
     PurpleAccount *account;
     PurpleConnection *gc;
@@ -129,6 +149,7 @@ int main(int argc, char **argv)
     GModule *module;
     void (*load_buddies)(PurpleAccount *);
     gpointer symbol;
+    int closing_qr;
     if (argc != 3 && argc != 4) return 2;
     purple_util_set_user_dir(argv[1]);
     purple_eventloop_set_ui_ops(&events);
@@ -185,11 +206,43 @@ int main(int argc, char **argv)
     action = actions->data;
     CHECK(!strcmp(action->label, "My Barev address"));
     action->context = gc; action->plugin = plugin;
-    action->callback(action);
+    {
+        BonjourJabber listener = {.account = account, .port = 1444};
+        char *expected = g_strdup_printf("barev://contact/v1/fixture%%40200%%3A%%3A1?port=1444&key=%s",
+            purple_account_get_string(account, "barev_identity", ""));
+        unsigned before = buddy_count(account);
+        data->jabber_data = &listener;
+        purple_account_set_int(account, "port", 1555);
+        action->callback(action);
+        CHECK(!g_strcmp0(shown_contact_uri, expected));
+        CHECK(shown_qr_id > 0 && !purple_imgstore_find_by_id(shown_qr_id));
+        CHECK(buddy_count(account) == before && purple_account_get_int(account, "port", 0) == 1555);
+        g_free(expected); data->jabber_data = NULL;
+    }
     CHECK(popups == 2 && !g_strcmp0(shown_address, "fixture@ai-e.barev.v6.alt"));
     CHECK(!g_strcmp0(shown_public_key, purple_account_get_string(account, "barev_identity", "")));
     CHECK(shown_fingerprint && strlen(shown_fingerprint) == 71 && g_str_has_prefix(shown_fingerprint, "SHA256:"));
     CHECK(shown_authentication && strstr(shown_authentication, "pinned contacts require mutual TLS 1.3"));
+    {
+        BonjourJabber listener = {.account = account, .port = 1337};
+        int first, second;
+        data->jabber_data = &listener; keep_info = TRUE;
+        action->callback(action); first = shown_qr_id;
+        action->callback(action); second = shown_qr_id;
+        CHECK(first > 0 && second > 0 && first != second);
+        CHECK(purple_imgstore_find_by_id(first) && purple_imgstore_find_by_id(second));
+        purple_notify_close(PURPLE_NOTIFY_USERINFO, &info_handle);
+        CHECK(!purple_imgstore_find_by_id(first) && purple_imgstore_find_by_id(second));
+        purple_notify_close(PURPLE_NOTIFY_USERINFO, &info_handle);
+        CHECK(info_closes == 2 && !purple_imgstore_find_by_id(second));
+        keep_info = FALSE;
+        listener.port = 0; action->callback(action);
+        CHECK(!shown_contact_uri && !shown_qr_id && shown_public_key);
+        listener.port = 1337; data->identity.active = FALSE;
+        action->callback(action);
+        CHECK(!shown_contact_uri && !shown_qr_id && !shown_public_key);
+        data->identity.active = TRUE; data->jabber_data = NULL;
+    }
     purple_plugin_action_free(action); g_list_free(actions);
     path = g_build_filename(g_get_home_dir(), ".purple", "barev-contacts-fixture.conf", NULL);
     CHECK(g_file_get_contents(path, &saved, NULL, NULL));
@@ -299,12 +352,24 @@ int main(int argc, char **argv)
             CHECK(bb && bb->ips && !strcmp(bb->ips->data, "201:5b1e:5e06:7daa:d39:e62c:356e:e5a6"));
         }
     }
+    {
+        BonjourJabber listener = {.account = account, .port = 1337};
+        actions = plugin->info->actions(plugin, gc); action = actions->data;
+        action->context = gc; action->plugin = plugin;
+        data->jabber_data = &listener; keep_info = TRUE;
+        action->callback(action); closing_qr = shown_qr_id;
+        CHECK(closing_qr > 0 && purple_imgstore_find_by_id(closing_qr));
+        data->jabber_data = NULL;
+        purple_plugin_action_free(action); g_list_free(actions);
+    }
     g_free(data->jid); data->jid = NULL;
     purple_account_disconnect(account);
     CHECK(purple_account_is_disconnected(account));
+    CHECK(info_closes == 3 && !purple_imgstore_find_by_id(closing_qr));
     g_free(shown_ipv6); g_free(shown_address); g_free(last_error);
     g_free(shown_public_key); g_free(shown_fingerprint); g_free(shown_authentication);
     g_free(shown_peer_key); g_free(shown_pin_status); g_free(pin_description);
+    g_free(shown_contact_uri);
     g_free(store_profile);
     purple_core_quit();
     g_print("Barev C address UI and persistence checks passed: %u\n", checks);

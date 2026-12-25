@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.2.2 — 2026-12-25
+
+- Adding a contact QR code and copyable contact URI to **My Barev address**.
+  The `barev://contact/v1/` payload includes the canonical numeric address,
+  actual listening port and persistent Ed25519 public key, and is accepted by
+  Barev Pascal mobile.
+- Vendoring Project Nayuki's MIT-licensed C encoder at a pinned revision.
+  QR images use medium error correction and an opaque four-module quiet zone.
+- Releasing QR image references on notification close, repeated-window close,
+  unavailable frontends and account shutdown.
+
+Displaying a QR code preserves identities, pins and manual contact authorization.
+Verify fingerprints through a trusted channel before approving a peer-key pin.
+See [contact QR sharing](identity.md#sharing-a-contact-qr-code).
+
+Linux messaging-only and voice/video builds pass QR matrix/scanner, headless
+notification, authentication and existing protocol regressions. QR encoding and
+notification lifetimes also pass ASan/UBSan checks. Windows and BSD remain
+unvalidated.
+
 ## 3.2.1 — 2026-11-24
 
 ### Chat fixes and troubleshooting

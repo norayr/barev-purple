@@ -3,7 +3,7 @@
 **Barev** was started initially as a fork of Pidgin’s Bonjour protocol plugin, adapted for **manual peer addressing** (no mDNS / no Avahi required).
 It’s meant for direct peer-to-peer chats (and related features) over IPv6—commonly used with **Yggdrasil**.
 
-Current release: **3.2.1**. See [the changelog](CHANGELOG.md) for release details.
+Current release: **3.2.2**. See [the changelog](CHANGELOG.md) for release details.
 
 Before making **Barev**, the [attempt](https://github.com/norayr/ybb) of using **Bonjour** over Yggdrasil was made. It works, but is limited. Thus this project.
 
@@ -112,6 +112,15 @@ double. Live authentication tests also check the displayed fingerprint policy,
 including pin changes on existing authenticated and legacy connections.
 Visual placement and icon-theme rendering require an interactive Pidgin check.
 
+`make test-contact-qr test-addresses` checks contact URI escaping, QR image
+contents and the **My Barev address** dialog using isolated profiles. The QR
+symbol comparison requires the Python `qrcode` and Pillow packages and checks
+the rendered image against an independent encoder at medium error correction.
+The C encoder is [vendored from Project Nayuki](vendor/qrcodegen/README.md).
+With the optional Python `zxing-cpp` package, run
+`python3 tests/check-contact-qr.py ./libbarev.so --decode` to also scan the
+generated images in both orientations.
+
 # Usage
 Because Barev does not do discovery, you must exchange contact details out-of-band.
 
@@ -155,6 +164,8 @@ Currently, if you want to change your contact's port, you need to
 * Chat State Notification (XEP-0085) - a bit of composing events.
 * Persistent local Ed25519 keys and fingerprint display in **My Barev address**.
   See [account identities, authenticated chats and backups](identity.md).
+* Contact QR codes in **My Barev address**, interoperable with Barev Pascal
+  mobile's versioned contact URI.
 * Manual peer-key pinning through the contact menu's **Peer identity...** action,
   with fingerprint comparison and explicit approval of replacements.
 * STARTTLS, mutual TLS 1.3 and SASL EXTERNAL for pinned contacts. Both peers must

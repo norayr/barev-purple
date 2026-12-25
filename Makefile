@@ -164,6 +164,8 @@ SRCS = \
   buddy.c \
   avatar-cache.c \
   address.c \
+  contact-qr.c \
+  vendor/qrcodegen/qrcodegen.c \
   image-wire.c \
   image-ui.c \
   images.c \
@@ -261,6 +263,16 @@ barev_res.o: barev.rc $(wildcard *.h)
 # The source revision can change without barev.c's timestamp changing.
 barev.o: FORCE
 $(OBJS): $(wildcard $(SOURCE_DIR)/*.h $(SOURCE_DIR)/jingle/*.h)
+contact-qr.o vendor/qrcodegen/qrcodegen.o: $(SOURCE_DIR)/vendor/qrcodegen/qrcodegen.h
+
+vendor/qrcodegen/qrcodegen.o: $(SOURCE_DIR)/vendor/qrcodegen/qrcodegen.c
+	mkdir -p vendor/qrcodegen
+	$(CC) $(CFLAGS) -c "$<" -o "$@"
+
+.PHONY: test-contact-qr
+test-contact-qr: $(PLUGIN)
+	$(PYTHON) "$(SOURCE_DIR)/tests/check-contact-qr.py" "$(abspath $(PLUGIN))"
+
 tests/avatar-cache-test: tests/avatar-cache-test.c avatar-cache.c avatar-cache.h
 	mkdir -p tests
 	$(CC) $(CFLAGS) -I"$(SOURCE_DIR)" "$(SOURCE_DIR)/tests/avatar-cache-test.c" "$(SOURCE_DIR)/avatar-cache.c" -o "$@" $(LDLIBS)

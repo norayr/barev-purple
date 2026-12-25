@@ -24,6 +24,23 @@ temporary profiles. Renaming an account preserves its configured public key;
 an existing link to a different identity is an error. Old links and keys are
 retained when accounts are renamed or removed.
 
+## Sharing a contact QR code
+
+Open the connected account's **My Barev address** action to display a contact
+QR code and a copyable **Contact URI**. The code includes the account's canonical
+numeric address, actual listening port and persistent Ed25519 public key. It uses
+the `barev://contact/v1/` format accepted by Barev Pascal mobile.
+
+The address is UTF-8 percent-encoded, followed by `?port=<port>&key=<public-key>`.
+Percent escapes use uppercase hexadecimal; the public key uses 64 lowercase
+hexadecimal digits. The QR image uses medium error correction, four-pixel
+modules and a four-module white border.
+
+Exchange the code through a trusted channel and verify the fingerprint before
+approving a peer-key pin. Displaying the code leaves contacts, pins and
+authorization unchanged. Frontends without inline-image support can use the
+displayed contact URI and identity fields.
+
 ## Pinning a contact's key
 
 Open **Peer identity...** from an existing contact's menu. Paste the contact's
